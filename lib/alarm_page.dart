@@ -325,6 +325,33 @@ class _AlarmPageState extends State<AlarmPage> {
       _cancelAlarmForIndex(index);
     }
   }
+  Future<void> _editStepGoal() async {
+  final controller = TextEditingController(text: '$stepsRequired');
+  final result = await showDialog<int>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Steps to dismiss alarm'),
+      content: TextField(
+        controller: controller,
+        keyboardType: TextInputType.number,
+        autofocus: true,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, int.tryParse(controller.text)),
+          child: const Text('Save'),
+        ),
+      ],
+    ),
+  );
+  if (result != null && result > 0 && !_isRinging) {
+    setState(() => stepsRequired = result);
+  }
+}
 
   // ─────────────────────────────────────────────
   // UI
@@ -420,9 +447,17 @@ class _AlarmPageState extends State<AlarmPage> {
                   style: TextStyle(color: Colors.white.withOpacity(0.75)),
                 ),
                 const SizedBox(height: 16),
-                Row(
+                                Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
+                    TextButton(
+                      onPressed: _editStepGoal,
+                      child: Text(
+                        'Step goal: $stepsRequired',
+                        style: const TextStyle(color: _textGold),
+                      ),
+                    ),
+                    const SizedBox(width: 16),
                     TextButton(
                       onPressed: () => _onAlarmTriggered(0),
                       child: const Text('TEST', style: TextStyle(color: _textGold)),
