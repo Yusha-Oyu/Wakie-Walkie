@@ -1,8 +1,8 @@
+import 'dart:ui' show Color;
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
-
 
 class AlarmScheduler {
   AlarmScheduler._();
@@ -10,6 +10,12 @@ class AlarmScheduler {
 
   final FlutterLocalNotificationsPlugin _fln =
       FlutterLocalNotificationsPlugin();
+
+  // Same coral accent as RingingScreen and HomePage
+  static const Color _hot = Color(0xFFFF6B4A);
+
+  static const String _title = 'Wake up! Walk to stop';
+  static const String _body = 'Tap to open Wakie Walkie and start walking.';
 
   Future<void> init() async {
     // Init timezone
@@ -27,13 +33,8 @@ class AlarmScheduler {
     );
   }
 
-  /// One-time alarm (default)
-  Future<void> scheduleAlarm({
-    required int id,
-    required String title,
-    required String body,
-    required tz.TZDateTime when,
-  }) async {
+  /// One look for every alarm notification, so both schedulers match.
+  NotificationDetails _details() {
     const androidDetails = AndroidNotificationDetails(
       'alarm_channel',
       'Alarms',
@@ -41,62 +42,66 @@ class AlarmScheduler {
       importance: Importance.max,
       priority: Priority.max,
       fullScreenIntent: true,
+      category: AndroidNotificationCategory.alarm, // treated as an alarm, not a message
+      visibility: NotificationVisibility.public, // readable on the lock screen
+      color: _hot, // coral icon and app name
+      ongoing: true, // can't be swiped away
+      autoCancel: false,
+      ticker: _title,
+      styleInformation: BigTextStyleInformation(
+        _body,
+        contentTitle: _title,
+      ),
     );
 
     const iosDetails = DarwinNotificationDetails(
       // Only works if you added the sound file to iOS correctly
       sound: 'alarm_sound.aiff',
       presentSound: true,
+      interruptionLevel: InterruptionLevel.timeSensitive,
     );
 
-    const details = NotificationDetails(android: androidDetails, iOS: iosDetails);
+    return const NotificationDetails(android: androidDetails, iOS: iosDetails);
+  }
 
+  /// One-time alarm (default)
+  Future<void> scheduleAlarm({
+    required int id,
+    String title = _title,
+    String body = _body,
+    required tz.TZDateTime when,
+  }) async {
     await _fln.zonedSchedule(
       id,
       title,
       body,
-      when, 
-      details,
+      when,
+      _details(),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
-      
+      payload: 'alarm:$id',
     );
   }
 
   /// Daily repeating alarm at the same time
   Future<void> scheduleDailyAlarm({
     required int id,
-    required String title,
-    required String body,
+    String title = _title,
+    String body = _body,
     required tz.TZDateTime firstTime,
   }) async {
-    const androidDetails = AndroidNotificationDetails(
-      'alarm_channel',
-      'Alarms',
-      channelDescription: 'Channel for Alarm notifications',
-      importance: Importance.max,
-      priority: Priority.max,
-      fullScreenIntent: true,
-    );
-
-    const iosDetails = DarwinNotificationDetails(
-      sound: 'alarm_sound.aiff',
-      presentSound: true,
-    );
-
-    const details = NotificationDetails(android: androidDetails, iOS: iosDetails);
-
     await _fln.zonedSchedule(
       id,
       title,
       body,
       firstTime,
-      details,
+      _details(),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
-      matchDateTimeComponents: DateTimeComponents.time, 
+      matchDateTimeComponents: DateTimeComponents.time,
+      payload: 'alarm:$id',
     );
   }
 

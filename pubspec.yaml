@@ -1,31 +1,29 @@
 name: alarm_app
-description: "A new Flutter project."
+description: "Wakie Walkie: an alarm you have to walk to turn off."
 
-publish_to: 'none' 
-
+publish_to: 'none'
 
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.0.0<4.0.0"
+  sdk: ">=3.0.0 <4.0.0"
 
 dependencies:
-  flutter_local_notifications: ^17.0.0
-  timezone: ^0.9.2
   flutter:
     sdk: flutter
+  flutter_local_notifications: ^17.0.0
+  timezone: ^0.9.2
   cupertino_icons: ^1.0.8
   audioplayers: ^6.0.0
   pedometer: ^4.1.1
   permission_handler: ^11.3.0
-
-  
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_native_splash: ^2.4.0
   flutter_launcher_icons: ^0.13.1
+  flutter_lints: ^6.0.0
 
 flutter:
   uses-material-design: true
@@ -33,18 +31,18 @@ flutter:
     - assets/sounds/test.mp3
     - assets/sounds/neww.mp3
 
+# Launch screen shown before Flutter starts. Dark, so it blends into SplashPage.
 flutter_native_splash:
-  color: "#FFC107"
+  color: "#0D1117"
   android: true
   ios: true
+  # Android 12 and newer ignore "color" above and use this instead
+  android_12:
+    color: "#0D1117"
 
 flutter_launcher_icons:
   android: true
   ios: false
-
   image_path_android: assets/icons/icon_foreground.png
-
   adaptive_icon_foreground: assets/icons/icon_foreground.png
   adaptive_icon_background: assets/icons/icon_background.png
-
-  

@@ -72,7 +72,7 @@ class AlarmNotifications {
       'Tap to start steps and stop the alarm',
       tz.TZDateTime.from(when, tz.local),
       details,
-      androidAllowWhileIdle: true,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
       payload: 'alarm:$alarmId',

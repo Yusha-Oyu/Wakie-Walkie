@@ -1,10 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:pedometer/pedometer.dart';
 import 'package:permission_handler/permission_handler.dart';
+
+import 'ringing_screen.dart';
 
 class AlarmPage extends StatefulWidget {
   final int? triggeredAlarmId;
@@ -38,6 +40,9 @@ class _AlarmPageState extends State<AlarmPage> {
   int _rawSteps = 0;
   bool _isRinging = false;
 
+  // Feeds live step counts to the full-screen RingingScreen
+  final ValueNotifier<int> _stepsNotifier = ValueNotifier<int>(0);
+
   // Which alarm is currently ringing (for display/debug)
   int? _ringingAlarmIndex;
 
@@ -50,13 +55,14 @@ class _AlarmPageState extends State<AlarmPage> {
     AlarmItem(time: const TimeOfDay(hour: 6, minute: 30), enabled: false),
   ];
 
-  // Colors (mockup vibe)
-  static const Color _bgTop = Color(0xFF1B1E23);
-  static const Color _bgBottom = Color(0xFF2B2F36);
-  static const Color _pillFill = Color(0xFF3A3F47);
-  static const Color _textGold = Color(0xFFE7D28B);
-  static const Color _switchOn = Color(0xFFE7C86A);
-  static const Color _switchOff = Color(0xFFBFC6D0);
+  // Same palette as HomePage and RingingScreen
+  static const Color _bgTop = Color(0xFF1B2433);
+  static const Color _bgBottom = Color(0xFF0D1117);
+  static const Color _panel = Color(0xFF1A222E);
+  static const Color _line = Color(0xFF2A3544);
+  static const Color _ink = Color(0xFFE8EDF3);
+  static const Color _mute = Color(0xFF93A1B3);
+  static const Color _hot = Color(0xFFFF6B4A);
 
   @override
   void initState() {
@@ -81,6 +87,7 @@ class _AlarmPageState extends State<AlarmPage> {
     _alarmTimers.clear();
 
     _stepSub?.cancel();
+    _stepsNotifier.dispose();
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -130,13 +137,14 @@ class _AlarmPageState extends State<AlarmPage> {
       _rawSteps = totalSteps;
       _stepsSinceAlarm = diff < 0 ? 0 : diff;
     });
+    if (_isRinging) _stepsNotifier.value = _stepsSinceAlarm;
 
     if (_isRinging && _stepsSinceAlarm >= stepsRequired) {
       _stopAlarm();
     }
   }
 
-  void _onStepError(error) {
+    void _onStepError(Object error)  {
     debugPrint('Step Count Error: $error');
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -196,6 +204,7 @@ class _AlarmPageState extends State<AlarmPage> {
       _initialSteps = -1; // reset baseline so steps start counting fresh
       _stepsSinceAlarm = 0;
     });
+    _stepsNotifier.value = 0;
 
     await _audioPlayer.stop();
     await _audioPlayer.setReleaseMode(ReleaseMode.loop);
@@ -210,10 +219,8 @@ class _AlarmPageState extends State<AlarmPage> {
 
     await _audioPlayer.stop();
 
-    // close dialog if open
-    if (mounted) {
-      Navigator.of(context, rootNavigator: true).pop();
-    }
+    // RingingScreen shows "Good morning" and closes itself,
+    // so there's no dialog to pop here anymore.
 
     setState(() {
       _isRinging = false;
@@ -227,33 +234,36 @@ class _AlarmPageState extends State<AlarmPage> {
     await _startAlarm(index);
     if (!mounted) return;
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) {
-        return AlertDialog(
-          title: const Text('Alarm'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Alarm time: ${_formatTime(_alarms[index].time)}'),
-              const SizedBox(height: 12),
-              Text('Walk $stepsRequired steps to stop the alarm.'),
-              const SizedBox(height: 12),
-              Text(
-                'Steps walked: $_stepsSinceAlarm / $stepsRequired',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-        );
-      },
+    final t = _alarms[index].time;
+    final h = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
+    final mm = t.minute.toString().padLeft(2, '0');
+
+    // Not awaited, so the alarm still reschedules below while the screen is up.
+    Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => RingingScreen(
+          timeLabel: '$h:$mm',
+          periodLabel: t.period == DayPeriod.am ? 'am' : 'pm',
+          goal: stepsRequired,
+          steps: _stepsNotifier,
+          onDebugStep: _debugAddStep,
+        ),
+      ),
     );
 
     // Reschedule this alarm for the next day automatically (optional but typical)
     if (_alarms[index].enabled) {
       _scheduleAlarmForIndex(index, silent: true);
     }
+  }
+
+  // Emulator testing: fake one step (button only shows in debug builds)
+  void _debugAddStep() {
+    if (!_isRinging) return;
+    setState(() => _stepsSinceAlarm++);
+    _stepsNotifier.value = _stepsSinceAlarm;
+    if (_stepsSinceAlarm >= stepsRequired) _stopAlarm();
   }
 
   // ─────────────────────────────────────────────
@@ -266,26 +276,84 @@ class _AlarmPageState extends State<AlarmPage> {
     return "$h:$mm $ap";
   }
 
-  Widget _pillRow({
-    required Widget left,
-    required Widget right,
-    VoidCallback? onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(26),
-      onTap: onTap,
-      child: Container(
-        height: 64,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        decoration: BoxDecoration(
-          color: _pillFill.withOpacity(0.55),
-          borderRadius: BorderRadius.circular(26),
-        ),
-        child: Row(
-          children: [
-            Expanded(child: left),
-            right,
-          ],
+  /// "Next alarm in 7h 12m", or a hint when every alarm is off.
+  String _nextAlarmText() {
+    final now = DateTime.now();
+    Duration? best;
+    for (final a in _alarms.where((a) => a.enabled)) {
+      var when = DateTime(now.year, now.month, now.day, a.time.hour, a.time.minute);
+      if (!when.isAfter(now)) when = when.add(const Duration(days: 1));
+      final d = when.difference(now);
+      if (best == null || d < best) best = d;
+    }
+    if (best == null) return 'All alarms are off';
+    final h = best.inHours, m = best.inMinutes % 60;
+    return h == 0 ? 'Next alarm in ${m}m' : 'Next alarm in ${h}h ${m}m';
+  }
+
+  Widget _alarmCard(int i) {
+    final alarm = _alarms[i];
+    final t = alarm.time;
+    final h = t.hourOfPeriod == 0 ? 12 : t.hourOfPeriod;
+    final mm = t.minute.toString().padLeft(2, '0');
+    final on = alarm.enabled;
+
+    return Material(
+      color: _panel,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        // Tap to edit time
+        onTap: () async {
+          final picked = await showTimePicker(context: context, initialTime: alarm.time);
+          if (picked == null) return;
+          setState(() => alarm.time = picked);
+          if (alarm.enabled) _scheduleAlarmForIndex(i, silent: true);
+        },
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(22, 16, 14, 16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: on ? _hot.withAlpha(90) : _line),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Text(
+                      '$h:$mm',
+                      style: TextStyle(
+                        fontSize: 44,
+                        height: 1,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -1.5,
+                        color: on ? _ink : _mute,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      t.period == DayPeriod.am ? 'am' : 'pm',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: _mute),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                value: on,
+                onChanged: (v) => _toggleAlarm(i, v),
+                trackColor: WidgetStateProperty.resolveWith(
+                  (s) => s.contains(WidgetState.selected) ? _hot : _line,
+                ),
+                thumbColor: WidgetStateProperty.resolveWith(
+                  (s) => s.contains(WidgetState.selected) ? const Color(0xFF1A0D08) : _mute,
+                ),
+                trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -362,8 +430,8 @@ class _AlarmPageState extends State<AlarmPage> {
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
+        foregroundColor: _ink,
         elevation: 0,
-        title: const Text(''),
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -374,98 +442,113 @@ class _AlarmPageState extends State<AlarmPage> {
           ),
         ),
         child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-                const Icon(Icons.nights_stay_rounded, size: 92, color: _textGold),
-                const SizedBox(height: 14),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            children: [
+              // Header
+              const Text(
+                'Alarms',
+                style: TextStyle(
+                  fontSize: 44,
+                  height: 1.05,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -1.5,
+                  color: _ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(_nextAlarmText(), style: const TextStyle(fontSize: 17, color: _mute)),
+              const SizedBox(height: 24),
 
-                Expanded(
-                  child: ListView.separated(
-                    itemCount: _alarms.length + 1,
-                    separatorBuilder: (_, __) => const SizedBox(height: 14),
-                    itemBuilder: (context, i) {
-                      // Add alarm pill
-                      if (i == _alarms.length) {
-                        return _pillRow(
-                          onTap: _addAlarm,
-                          left: const Center(
-                            child: Icon(Icons.alarm_add_rounded, color: _textGold, size: 30),
+              // Step goal
+              Material(
+                color: _panel,
+                borderRadius: BorderRadius.circular(20),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: _isRinging ? null : _editStepGoal,
+                  child: Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: _line),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: _hot.withAlpha(36),
+                            borderRadius: BorderRadius.circular(14),
                           ),
-                          right: const SizedBox(width: 44),
-                        );
-                      }
-
-                      final alarm = _alarms[i];
-
-                      return _pillRow(
-                        // Tap to edit time
-                        onTap: () async {
-                          final picked = await showTimePicker(
-                            context: context,
-                            initialTime: alarm.time,
-                          );
-                          if (picked == null) return;
-
-                          setState(() => alarm.time = picked);
-
-                          // If enabled, reschedule this alarm with new time
-                          if (alarm.enabled) {
-                            _scheduleAlarmForIndex(i, silent: true);
-                          }
-                        },
-                        left: Text(
-                          _formatTime(alarm.time),
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w800,
-                            color: _textGold,
+                          child: const Icon(Icons.directions_walk_rounded, color: _hot, size: 28),
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Walk $stepsRequired steps to stop',
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: _ink),
+                              ),
+                              const Text('Your step goal for every alarm',
+                                  style: TextStyle(fontSize: 14, color: _mute)),
+                            ],
                           ),
                         ),
-                        right: Switch(
-                          value: alarm.enabled,
-                          onChanged: (v) => _toggleAlarm(i, v),
-                          trackColor: WidgetStateProperty.resolveWith(
-                            (_) => Colors.white.withOpacity(0.25),
-                          ),
-                          thumbColor: WidgetStateProperty.resolveWith((states) {
-                            final isOn = states.contains(WidgetState.selected);
-                            return isOn ? _switchOn : _switchOff;
-                          }),
-                        ),
-                      );
-                    },
+                        const Text('Change',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: _hot)),
+                      ],
+                    ),
                   ),
                 ),
+              ),
+              const SizedBox(height: 28),
 
-                const SizedBox(height: 10),
-                Text(
-                  'Steps: $_stepsSinceAlarm / $stepsRequired   |   Raw: $_rawSteps'
-                  '${_ringingAlarmIndex == null ? '' : '   |   Ringing: #$_ringingAlarmIndex'}',
-                  style: TextStyle(color: Colors.white.withOpacity(0.75)),
-                ),
-                const SizedBox(height: 16),
-                                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton(
-                      onPressed: _editStepGoal,
-                      child: Text(
-                        'Step goal: $stepsRequired',
-                        style: const TextStyle(color: _textGold),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    TextButton(
-                      onPressed: () => _onAlarmTriggered(0),
-                      child: const Text('TEST', style: TextStyle(color: _textGold)),
-                    ),
-                  ],
-                ),
+              // Alarm list
+              for (int i = 0; i < _alarms.length; i++) ...[
+                _alarmCard(i),
+                const SizedBox(height: 12),
               ],
-            ),
+
+              // Add alarm
+              OutlinedButton.icon(
+                onPressed: _addAlarm,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add alarm'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _hot,
+                  minimumSize: const Size.fromHeight(60),
+                  side: const BorderSide(color: _line, width: 1.5),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(height: 28),
+
+              // Try the ringing screen right now
+              Center(
+                child: TextButton.icon(
+                  onPressed: _alarms.isEmpty ? null : () => _onAlarmTriggered(0),
+                  icon: const Icon(Icons.play_arrow_rounded, color: _mute),
+                  label: const Text('Test alarm', style: TextStyle(color: _mute, fontSize: 15)),
+                ),
+              ),
+
+              // Sensor readout for debugging only
+              if (kDebugMode)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Steps: $_stepsSinceAlarm / $stepsRequired   |   Raw: $_rawSteps'
+                    '${_ringingAlarmIndex == null ? '' : '   |   Ringing: #$_ringingAlarmIndex'}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: _mute, fontSize: 12),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
